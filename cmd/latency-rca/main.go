@@ -179,6 +179,7 @@ func run(cfg config) error {
 	snap()
 	go func() {
 		n := 0
+		var lastDrops uint64
 		t := time.NewTicker(500 * time.Millisecond)
 		defer t.Stop()
 		for {
@@ -187,6 +188,10 @@ func run(cfg config) error {
 				return
 			case <-t.C:
 				snap()
+				if _, drops, _ := p.Stats(); drops > lastDrops {
+					fmt.Fprintf(os.Stderr, "latency-rca: WARNING: %d request events dropped (ring buffer full)\n", drops-lastDrops)
+					lastDrops = drops
+				}
 				if cfg.debug {
 					n++
 					if n%10 == 0 {

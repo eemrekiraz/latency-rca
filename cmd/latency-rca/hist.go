@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-// hist is a fixed-size log histogram (5% wide buckets from 1µs to ~2h) so
+// hist is a fixed-size log histogram (5% wide buckets from 1µs to about a day) so
 // percentiles over an unbounded run use constant memory.
 type hist struct {
 	counts [520]uint64

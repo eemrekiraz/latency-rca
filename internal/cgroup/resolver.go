@@ -101,7 +101,20 @@ func (r *Resolver) Lookup(id uint64) Info {
 }
 
 func (r *Resolver) loop() {
-	for range r.rescan {
+	retry := time.NewTicker(nameRetry)
+	defer retry.Stop()
+	for {
+		select {
+		case <-r.rescan:
+		case <-retry.C:
+			// containers whose Docker name lookup failed get another try
+			r.mu.Lock()
+			pending := len(r.nameFail) > 0
+			r.mu.Unlock()
+			if !pending {
+				continue
+			}
+		}
 		r.scan()
 		time.Sleep(rescanEvery)
 	}
@@ -171,6 +184,22 @@ func (r *Resolver) scan() {
 	for _, id := range failed {
 		r.nameFail[id] = time.Now()
 	}
+	present := map[string]bool{}
+	for _, inf := range found {
+		if inf.Container != "" {
+			present[inf.Container] = true
+		}
+	}
+	for id := range r.names {
+		if !present[id] {
+			delete(r.names, id)
+		}
+	}
+	for id := range r.nameFail {
+		if !present[id] {
+			delete(r.nameFail, id)
+		}
+	}
 	// Rebuild: cgroups that disappeared are dropped, so the map stays bounded.
 	byID := make(map[uint64]Info, len(found))
 	for ino, inf := range found {
@@ -210,8 +239,10 @@ func (r *Resolver) dockerName(id string) string {
 }
 
 var (
-	reDockerScope = regexp.MustCompile(`docker-([0-9a-f]{64})\.scope`)
-	reDockerDir   = regexp.MustCompile(`(?:^|/)docker/([0-9a-f]{64})(?:/|$)`)
+	// Anchored to where Docker puts containers, so a delegated cgroup elsewhere
+	// cannot borrow a container's identity by its directory name.
+	reDockerScope = regexp.MustCompile(`^(?:system\.slice|[\w@.-]+\.slice(?:/[\w@.-]+\.slice)*)/docker-([0-9a-f]{64})\.scope$`)
+	reDockerDir   = regexp.MustCompile(`^docker/([0-9a-f]{64})$`)
 	reCRI         = regexp.MustCompile(`(?:cri-containerd|crio|containerd)-([0-9a-f]{64})\.scope`)
 	reCRIDir      = regexp.MustCompile(`kubepods.*/([0-9a-f]{64})(?:/|$)`)
 	rePod         = regexp.MustCompile(`pod([0-9a-f_\-]{36})`)

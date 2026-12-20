@@ -12,6 +12,8 @@ func TestClassify(t *testing.T) {
 		{"/", "host", "host"},
 		{"system.slice/docker-" + id + ".scope", "container", "docker:3f4c2b1a0e9d"},
 		{"docker/" + id, "container", "docker:3f4c2b1a0e9d"},
+		{"lab.slice/lab-disk.slice/docker-" + id + ".scope", "container", "docker:3f4c2b1a0e9d"},
+		{"user.slice/user-1000.slice/user@1000.service/fake/docker-" + id + ".scope", "service", "docker-" + id + ".scope"},
 		{"kubepods.slice/kubepods-burstable.slice/kubepods-burstable-pod1234abcd_5678_90ab_cdef_1234567890ab.slice/cri-containerd-" + id + ".scope",
 			"container", "k8s pod 1234abcd / 3f4c2b1a0e9d"},
 		{"system.slice/postgresql@16-main.service", "service", "postgresql@16-main.service"},
