@@ -46,8 +46,8 @@ def scenarios(reps):
     cpu = [(2, 100), (2, 70), (3, 100), (3, 70), (4, 100), (4, 80), (6, 100), (6, 80), (8, 100), (8, 90)]
     loss = [2, 3, 4, 5, 5, 6, 8, 10, 12, 15]
     delay = [25, 30, 40, 50, 60, 80, 100, 120, 150, 200]
-    disk = [(8, 1, "randread"), (16, 1, "randread"), (32, 1, "randread"), (64, 1, "randread"), (16, 2, "randrw"),
-            (32, 2, "randrw"), (64, 2, "randrw"), (32, 4, "randrw"), (64, 4, "randwrite"), (128, 4, "randrw")]
+    disk = [(8, 1, "randwrite"), (16, 1, "randrw"), (32, 1, "randwrite"), (64, 1, "randrw"), (16, 2, "randwrite"),
+            (32, 2, "randrw"), (64, 2, "randwrite"), (32, 4, "randrw"), (64, 4, "randwrite"), (128, 4, "randrw")]
     app = [40, 60, 80, 100, 120, 150, 200, 250, 300, 400]
     out = []
     for i in range(reps):

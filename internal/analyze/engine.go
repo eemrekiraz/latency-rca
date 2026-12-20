@@ -65,8 +65,29 @@ type Engine struct {
 	// MinBaseline is how many samples we need before trusting the baseline.
 	MinBaseline int
 
+	// Now returns the current time; the usage window ends here. Requests are
+	// diagnosed within milliseconds of finishing, so "the last N seconds up to
+	// now" covers the request without relying on kernel/user clock mapping.
+	Now func() time.Time
+
 	mu   sync.Mutex
 	base map[uint16]*ring
+}
+
+// span returns per-cgroup usage over max(2s, request duration) ending now.
+func (e *Engine) span(r probe.Request) ([]Usage, time.Duration) {
+	if e.Window == nil {
+		return nil, 0
+	}
+	now := time.Now()
+	if e.Now != nil {
+		now = e.Now()
+	}
+	d := r.Total()
+	if d < 2*time.Second {
+		d = 2 * time.Second
+	}
+	return e.Window.Span(now.Add(-d), now, d)
 }
 
 // NewEngine returns an engine with sane defaults.
@@ -310,7 +331,7 @@ func (e *Engine) cpuPct(r probe.Request, cg uint64) float64 {
 	if e.Window == nil {
 		return 0
 	}
-	us, _ := e.Window.Span(r.Start, r.End, 2*time.Second)
+	us, _ := e.span(r)
 	for _, u := range us {
 		if u.CgroupID == cg {
 			return u.CPUPct
@@ -323,7 +344,7 @@ func (e *Engine) topCPU(r probe.Request, exclude uint64) Usage {
 	if e.Window == nil {
 		return Usage{}
 	}
-	us, _ := e.Window.Span(r.Start, r.End, 2*time.Second)
+	us, _ := e.span(r)
 	var best Usage
 	for _, u := range us {
 		if u.CgroupID == exclude || e.isHost(u.CgroupID) {
@@ -342,7 +363,7 @@ func (e *Engine) topIO(r probe.Request, exclude uint64) Usage {
 	if e.Window == nil {
 		return Usage{}
 	}
-	us, el := e.Window.Span(r.Start, r.End, 2*time.Second)
+	us, el := e.span(r)
 	var best Usage
 	for _, u := range us {
 		if u.CgroupID == exclude {

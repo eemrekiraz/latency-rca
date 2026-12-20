@@ -150,10 +150,7 @@ func load(o Options, flavour string) (*Probe, error) {
 			l, err := link.Tracepoint("tcp", "tcp_retransmit_skb", prog("tp_tcp_retransmit"), nil)
 			return add("tcp_retransmit_skb", l, err)
 		},
-		func() error {
-			l, err := link.Tracepoint("block", "block_bio_queue", prog("tp_block_bio_queue"), nil)
-			return add("block_bio_queue", l, err)
-		},
+		func() error { return tracing("handle_block_bio_queue") },
 	}
 	if flavour == "none" {
 		// nothing more

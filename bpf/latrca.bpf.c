@@ -692,11 +692,19 @@ int tp_tcp_retransmit(struct tp_tcp_retrans *ctx)
 /* block I/O per cgroup (for the disk noisy-neighbour verdict)          */
 /* ------------------------------------------------------------------ */
 
-SEC("tracepoint/block/block_bio_queue")
-int tp_block_bio_queue(struct trace_event_raw_block_bio *ctx)
+/* The owner of a bio is its blkcg (set by the submitter, kept through
+ * device-mapper remaps and writeback), not whatever task happens to run the
+ * tracepoint. Fall back to the current task's cgroup without blk-cgroup. */
+SEC("tp_btf/block_bio_queue")
+int BPF_PROG(handle_block_bio_queue, struct bio *bio)
 {
-	__u64 cg = bpf_get_current_cgroup_id();
-	__u64 bytes = (__u64)BPF_CORE_READ(ctx, nr_sector) * 512;
+	__u64 cg = 0;
+	struct blkcg_gq *blkg = BPF_CORE_READ(bio, bi_blkg);
+	if (blkg)
+		cg = BPF_CORE_READ(blkg, blkcg, css.cgroup, kn, id);
+	if (!cg)
+		cg = bpf_get_current_cgroup_id();
+	__u64 bytes = BPF_CORE_READ(bio, bi_iter.bi_size);
 	struct cg_io *v = bpf_map_lookup_elem(&cg_blkio, &cg);
 	if (v) {
 		__sync_fetch_and_add(&v->bytes, bytes);

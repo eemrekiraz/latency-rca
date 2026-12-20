@@ -49,6 +49,16 @@ func window(cpuNoisy time.Duration, ioNoisy uint64) *Window {
 	return w
 }
 
+func init() { nowFn = func() time.Time { return t0.Add(2 * time.Second) } }
+
+var nowFn func() time.Time
+
+func NewTestEngine(n Namer, w *Window, slow time.Duration) *Engine {
+	e := NewEngine(n, w, slow)
+	e.Now = nowFn
+	return e
+}
+
 func warm(e *Engine) {
 	for i := 0; i < 50; i++ {
 		e.Observe(req(200*time.Microsecond, 2*time.Millisecond, 1*time.Millisecond, 5*time.Millisecond, 0))
@@ -56,7 +66,7 @@ func warm(e *Engine) {
 }
 
 func TestNoisyNeighbourCPU(t *testing.T) {
-	e := NewEngine(names, window(12*time.Second, 0), 0)
+	e := NewTestEngine(names, window(12*time.Second, 0), 0)
 	warm(e)
 	r := req(150*time.Millisecond, 3*time.Millisecond, time.Millisecond, 6*time.Millisecond, 0)
 	r.Blame = []probe.Blame{{CgroupID: cgNoisy, Wait: 140 * time.Millisecond}, {CgroupID: cgSelf, Wait: 10 * time.Millisecond}}
@@ -76,7 +86,7 @@ func TestNoisyNeighbourCPU(t *testing.T) {
 }
 
 func TestSelfContention(t *testing.T) {
-	e := NewEngine(names, window(0, 0), 0)
+	e := NewTestEngine(names, window(0, 0), 0)
 	warm(e)
 	r := req(120*time.Millisecond, 2*time.Millisecond, time.Millisecond, 6*time.Millisecond, 0)
 	r.Blame = []probe.Blame{{CgroupID: cgSelf, Wait: 120 * time.Millisecond}}
@@ -87,7 +97,7 @@ func TestSelfContention(t *testing.T) {
 }
 
 func TestRetransmits(t *testing.T) {
-	e := NewEngine(names, window(0, 0), 0)
+	e := NewTestEngine(names, window(0, 0), 0)
 	warm(e)
 	r := req(0, 210*time.Millisecond, time.Millisecond, 5*time.Millisecond, 0)
 	r.Retransmits = 2
@@ -100,7 +110,7 @@ func TestRetransmits(t *testing.T) {
 }
 
 func TestSlowDownstream(t *testing.T) {
-	e := NewEngine(names, window(0, 0), 0)
+	e := NewTestEngine(names, window(0, 0), 0)
 	warm(e)
 	r := req(0, 90*time.Millisecond, time.Millisecond, 5*time.Millisecond, 0)
 	r.NetPeer = netip.MustParseAddrPort("172.18.0.3:9000")
@@ -111,7 +121,7 @@ func TestSlowDownstream(t *testing.T) {
 }
 
 func TestDiskNeighbour(t *testing.T) {
-	e := NewEngine(names, window(0, 400<<20), 0)
+	e := NewTestEngine(names, window(0, 400<<20), 0)
 	warm(e)
 	d, _ := e.Observe(req(0, 2*time.Millisecond, 80*time.Millisecond, 5*time.Millisecond, 0))
 	if d.Cause != Disk || d.Culprit != "noisy" {
@@ -120,7 +130,7 @@ func TestDiskNeighbour(t *testing.T) {
 }
 
 func TestAppCode(t *testing.T) {
-	e := NewEngine(names, window(0, 0), 0)
+	e := NewTestEngine(names, window(0, 0), 0)
 	warm(e)
 	d, _ := e.Observe(req(time.Millisecond, 2*time.Millisecond, time.Millisecond, 200*time.Millisecond, 0))
 	if d.Cause != App {
@@ -131,7 +141,7 @@ func TestAppCode(t *testing.T) {
 func TestBaselineSubtraction(t *testing.T) {
 	// A service whose normal requests spend 50ms in the network: a request
 	// with 60ms network and 40ms extra disk is a disk problem.
-	e := NewEngine(names, window(0, 0), 80*time.Millisecond)
+	e := NewTestEngine(names, window(0, 0), 80*time.Millisecond)
 	for i := 0; i < 50; i++ {
 		e.Observe(req(0, 50*time.Millisecond, time.Millisecond, 5*time.Millisecond, 0))
 	}
@@ -142,7 +152,7 @@ func TestBaselineSubtraction(t *testing.T) {
 }
 
 func TestAutoThreshold(t *testing.T) {
-	e := NewEngine(names, nil, 0)
+	e := NewTestEngine(names, nil, 0)
 	if got := e.Threshold(8080); got != 100*time.Millisecond {
 		t.Fatalf("cold threshold %v", got)
 	}

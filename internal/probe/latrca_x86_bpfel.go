@@ -102,6 +102,7 @@ const (
 	latrcaProgFxSockDefReadable    = "fx_sock_def_readable"
 	latrcaProgFxTcpRecvmsg         = "fx_tcp_recvmsg"
 	latrcaProgFxTcpSendmsg         = "fx_tcp_sendmsg"
+	latrcaProgHandleBlockBioQueue  = "handle_block_bio_queue"
 	latrcaProgHandleSchedSwitch    = "handle_sched_switch"
 	latrcaProgHandleSchedWakeup    = "handle_sched_wakeup"
 	latrcaProgHandleSchedWakeupNew = "handle_sched_wakeup_new"
@@ -114,7 +115,6 @@ const (
 	latrcaProgKrpSockDefReadable   = "krp_sock_def_readable"
 	latrcaProgKrpTcpRecvmsg        = "krp_tcp_recvmsg"
 	latrcaProgKrpTcpSendmsg        = "krp_tcp_sendmsg"
-	latrcaProgTpBlockBioQueue      = "tp_block_bio_queue"
 	latrcaProgTpTcpRetransmit      = "tp_tcp_retransmit"
 	latrcaVarMinReportNs           = "min_report_ns"
 	latrcaVarN_ports               = "n_ports"
@@ -173,6 +173,7 @@ type latrcaProgramSpecs struct {
 	FxSockDefReadable    *ebpf.ProgramSpec `ebpf:"fx_sock_def_readable"`
 	FxTcpRecvmsg         *ebpf.ProgramSpec `ebpf:"fx_tcp_recvmsg"`
 	FxTcpSendmsg         *ebpf.ProgramSpec `ebpf:"fx_tcp_sendmsg"`
+	HandleBlockBioQueue  *ebpf.ProgramSpec `ebpf:"handle_block_bio_queue"`
 	HandleSchedSwitch    *ebpf.ProgramSpec `ebpf:"handle_sched_switch"`
 	HandleSchedWakeup    *ebpf.ProgramSpec `ebpf:"handle_sched_wakeup"`
 	HandleSchedWakeupNew *ebpf.ProgramSpec `ebpf:"handle_sched_wakeup_new"`
@@ -185,7 +186,6 @@ type latrcaProgramSpecs struct {
 	KrpSockDefReadable   *ebpf.ProgramSpec `ebpf:"krp_sock_def_readable"`
 	KrpTcpRecvmsg        *ebpf.ProgramSpec `ebpf:"krp_tcp_recvmsg"`
 	KrpTcpSendmsg        *ebpf.ProgramSpec `ebpf:"krp_tcp_sendmsg"`
-	TpBlockBioQueue      *ebpf.ProgramSpec `ebpf:"tp_block_bio_queue"`
 	TpTcpRetransmit      *ebpf.ProgramSpec `ebpf:"tp_tcp_retransmit"`
 }
 
@@ -286,6 +286,7 @@ type latrcaPrograms struct {
 	FxSockDefReadable    *ebpf.Program `ebpf:"fx_sock_def_readable"`
 	FxTcpRecvmsg         *ebpf.Program `ebpf:"fx_tcp_recvmsg"`
 	FxTcpSendmsg         *ebpf.Program `ebpf:"fx_tcp_sendmsg"`
+	HandleBlockBioQueue  *ebpf.Program `ebpf:"handle_block_bio_queue"`
 	HandleSchedSwitch    *ebpf.Program `ebpf:"handle_sched_switch"`
 	HandleSchedWakeup    *ebpf.Program `ebpf:"handle_sched_wakeup"`
 	HandleSchedWakeupNew *ebpf.Program `ebpf:"handle_sched_wakeup_new"`
@@ -298,7 +299,6 @@ type latrcaPrograms struct {
 	KrpSockDefReadable   *ebpf.Program `ebpf:"krp_sock_def_readable"`
 	KrpTcpRecvmsg        *ebpf.Program `ebpf:"krp_tcp_recvmsg"`
 	KrpTcpSendmsg        *ebpf.Program `ebpf:"krp_tcp_sendmsg"`
-	TpBlockBioQueue      *ebpf.Program `ebpf:"tp_block_bio_queue"`
 	TpTcpRetransmit      *ebpf.Program `ebpf:"tp_tcp_retransmit"`
 }
 
@@ -312,6 +312,7 @@ func (p *latrcaPrograms) Close() error {
 		p.FxSockDefReadable,
 		p.FxTcpRecvmsg,
 		p.FxTcpSendmsg,
+		p.HandleBlockBioQueue,
 		p.HandleSchedSwitch,
 		p.HandleSchedWakeup,
 		p.HandleSchedWakeupNew,
@@ -324,7 +325,6 @@ func (p *latrcaPrograms) Close() error {
 		p.KrpSockDefReadable,
 		p.KrpTcpRecvmsg,
 		p.KrpTcpSendmsg,
-		p.TpBlockBioQueue,
 		p.TpTcpRetransmit,
 	)
 }

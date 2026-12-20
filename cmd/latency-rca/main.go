@@ -227,6 +227,10 @@ func run(cfg config) error {
 		if cfg.ignoreComm[r.Comm] {
 			continue
 		}
+		if cfg.debug && sum.Requests == 0 {
+			fmt.Fprintf(os.Stderr, "[debug] first request ended %s, now %s (lag %s)\n",
+				r.End.Format(time.RFC3339Nano), time.Now().Format(time.RFC3339Nano), time.Since(r.End))
+		}
 		d, slow := eng.Observe(r)
 		sum.Requests++
 		totals = append(totals, r.Total())

@@ -8,6 +8,8 @@ Each GET /api/orders does three things, so every resource is on the path:
   1. ~WORK_MS of CPU work (application code)
   2. one call to the "inventory" service over a kept-alive TCP connection (network)
   3. READS random 4 KiB O_DIRECT reads from a data file (disk, bypassing page cache)
+     and one 4 KiB O_DIRECT|O_DSYNC write (like a commit-log append), so the
+     request waits for the device like a database commit would
 """
 import hashlib
 import http.client
@@ -25,22 +27,31 @@ WORK_MS = float(os.environ.get("WORK_MS", "4"))
 READS = int(os.environ.get("READS", "4"))
 DATA = os.environ.get("DATA", "/data/orders.bin")
 DATA_MB = int(os.environ.get("DATA_MB", "512"))
+WAL = os.environ.get("WAL", os.path.join(os.path.dirname(DATA) or ".", "orders.wal"))
+WAL_MB = int(os.environ.get("WAL_MB", "64"))
+WRITES = int(os.environ.get("WRITES", "1"))
 BLOCK = 4096
 
 local = threading.local()
 
 
-def ensure_data():
-    want = DATA_MB * 1024 * 1024
-    if os.path.exists(DATA) and os.path.getsize(DATA) >= want:
+def ensure_file(path, mb):
+    want = mb * 1024 * 1024
+    if os.path.exists(path) and os.path.getsize(path) >= want:
         return
-    os.makedirs(os.path.dirname(DATA), exist_ok=True)
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     chunk = os.urandom(1024 * 1024)
-    with open(DATA, "wb") as f:
-        for _ in range(DATA_MB):
+    with open(path, "wb") as f:
+        for _ in range(mb):
             f.write(chunk)
         f.flush()
         os.fsync(f.fileno())
+
+
+def ensure_data():
+    ensure_file(DATA, DATA_MB)
+    # preallocated and fully written, so overwrites need no metadata journaling
+    ensure_file(WAL, WAL_MB)
 
 
 def cpu_work(ms):
@@ -64,6 +75,21 @@ def disk_reads(n):
     for _ in range(n):
         off = random.randrange(local.blocks) * BLOCK
         os.preadv(local.fd, [local.buf], off)
+
+
+def disk_writes(n):
+    if n <= 0:
+        return
+    if not hasattr(local, "wfd"):
+        try:
+            local.wfd = os.open(WAL, os.O_WRONLY | os.O_DIRECT | os.O_DSYNC)
+        except OSError:
+            local.wfd = os.open(WAL, os.O_WRONLY | os.O_DSYNC)
+        local.wbuf = mmap.mmap(-1, BLOCK)
+        local.wbuf.write(os.urandom(BLOCK))
+        local.wblocks = os.path.getsize(WAL) // BLOCK
+    for _ in range(n):
+        os.pwritev(local.wfd, [local.wbuf], random.randrange(local.wblocks) * BLOCK)
 
 
 def inventory():
@@ -104,6 +130,7 @@ class H(BaseHTTPRequestHandler):
             cpu_work(work)
             stock = inventory()
             disk_reads(READS)
+            disk_writes(WRITES)
             body = b'{"orders": 3, "stock": ' + stock + b"}"
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
