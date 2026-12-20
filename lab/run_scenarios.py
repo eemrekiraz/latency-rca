@@ -127,8 +127,10 @@ def run_one(sc, args, run_dir, idx, inv_ip):
     exp_culprit = sc["culprit"]
     if exp_culprit == "inventory":
         culprit_ok = culprit.startswith(inv_ip + ":")
+    elif sc["kind"] == "app":
+        culprit_ok = exp_culprit in culprit  # the service itself
     else:
-        culprit_ok = exp_culprit in culprit
+        culprit_ok = culprit == exp_culprit
     ok = verdict == sc["expect"] and culprit_ok
     res = dict(idx=idx, kind=sc["kind"], fault=sc["label"], expected=sc["expect"], verdict=verdict,
                culprit=culprit, culprit_ok=culprit_ok, correct=ok, requests_in_fault=n_fault, slow=slow,
