@@ -79,7 +79,24 @@ against the injected truth:
 10 intensities per fault, 50 scenarios, plus an overhead test (same load with
 and without the tool).
 
-RESULTS_PLACEHOLDER
+### Results (real runs on a 4-vCPU Ubuntu 24.04 VM, kernel 6.8)
+
+**Root cause correct in 50/50 injected-fault scenarios, at 1.17 % of machine CPU
+(eBPF programs: 0.41 %), with zero dropped events at 80 req/s.**
+
+| fault | correct |
+|---|---|
+| CPU noisy neighbour | 10/10 |
+| packet loss | 10/10 |
+| network delay | 10/10 |
+| disk noisy neighbour | 10/10 |
+| slow application code | 10/10 |
+
+The first full run scored 40/50 (slow code was misread as CPU queueing) at
+4.4 % overhead; both were fixed and the whole suite re-run. A short re-check
+after later hardening scored 8/10, missing the two mildest faults where only a
+handful of requests were slow. All three runs, with the details and caveats,
+are in [lab/results/RESULTS.md](lab/results/RESULTS.md).
 
 Run it yourself:
 
