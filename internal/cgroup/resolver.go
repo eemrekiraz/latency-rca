@@ -26,30 +26,44 @@ type Info struct {
 	Container string // container ID if any
 }
 
-// Resolver caches cgroup ID -> Info.
+// Resolver caches cgroup ID -> Info. Lookups never block on I/O: unknown IDs
+// are resolved by a background rescan of the cgroup hierarchy.
 type Resolver struct {
 	Root         string // cgroup2 mount, default /sys/fs/cgroup
 	DockerSocket string // default /var/run/docker.sock
 
 	mu        sync.Mutex
 	byID      map[uint64]Info
-	lastWalk  time.Time
+	missing   map[uint64]time.Time // unknown IDs and when we last asked for them
 	dockerCli *http.Client
-	names     map[string]string // container id -> name
-	missing   map[uint64]time.Time
+	// container id -> name; failures are retried after nameRetry
+	names    map[string]string
+	nameFail map[string]time.Time
+	rescan   chan struct{}
 }
 
-// NewResolver returns a resolver using the default paths.
+const (
+	nameRetry   = 30 * time.Second
+	missingTTL  = 10 * time.Second
+	maxMissing  = 4096
+	rescanEvery = time.Second
+)
+
+// NewResolver scans the hierarchy once and then resolves new IDs in the background.
 func NewResolver() *Resolver {
 	r := &Resolver{Root: "/sys/fs/cgroup", DockerSocket: "/var/run/docker.sock"}
 	r.init()
+	r.scan()
+	go r.loop()
 	return r
 }
 
 func (r *Resolver) init() {
 	r.byID = map[uint64]Info{}
-	r.names = map[string]string{}
 	r.missing = map[uint64]time.Time{}
+	r.names = map[string]string{}
+	r.nameFail = map[string]time.Time{}
+	r.rescan = make(chan struct{}, 1)
 	sock := r.DockerSocket
 	r.dockerCli = &http.Client{
 		Timeout: 2 * time.Second,
@@ -62,8 +76,8 @@ func (r *Resolver) init() {
 	}
 }
 
-// Lookup returns the Info for id, rescanning the hierarchy at most once per second
-// when the id is unknown.
+// Lookup returns what is known about id right now. Unknown IDs schedule a
+// background rescan and come back as "cgroup#<id>" until it finishes.
 func (r *Resolver) Lookup(id uint64) Info {
 	if id == 0 {
 		return Info{ID: 0, Kind: "idle", Name: "idle"}
@@ -73,24 +87,33 @@ func (r *Resolver) Lookup(id uint64) Info {
 	if inf, ok := r.byID[id]; ok {
 		return inf
 	}
-	// Unknown IDs (e.g. cgroups that already went away) trigger at most one
-	// rescan per 10s each, and all rescans at most one per second.
-	if t, ok := r.missing[id]; (!ok || time.Since(t) > 10*time.Second) && time.Since(r.lastWalk) > time.Second {
-		r.walk()
-		if inf, ok := r.byID[id]; ok {
-			delete(r.missing, id)
-			return inf
+	if t, ok := r.missing[id]; !ok || time.Since(t) > missingTTL {
+		if len(r.missing) >= maxMissing {
+			r.missing = map[uint64]time.Time{}
 		}
 		r.missing[id] = time.Now()
+		select {
+		case r.rescan <- struct{}{}:
+		default:
+		}
 	}
 	return Info{ID: id, Kind: "unknown", Name: "cgroup#" + itoa(id)}
 }
 
-func (r *Resolver) walk() {
-	r.lastWalk = time.Now()
+func (r *Resolver) loop() {
+	for range r.rescan {
+		r.scan()
+		time.Sleep(rescanEvery)
+	}
+}
+
+// scan walks the hierarchy and asks Docker for names without holding the
+// lock, then merges the result.
+func (r *Resolver) scan() {
+	found := map[uint64]Info{}
 	_ = filepath.WalkDir(r.Root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || !d.IsDir() {
-			return nil
+			return nil // unreadable subtrees are skipped, not fatal
 		}
 		fi, err := d.Info()
 		if err != nil {
@@ -100,31 +123,76 @@ func (r *Resolver) walk() {
 		if !ok {
 			return nil
 		}
-		rel, _ := filepath.Rel(r.Root, p)
+		rel, err := filepath.Rel(r.Root, p)
+		if err != nil {
+			return nil
+		}
 		if rel == "." {
 			rel = "/"
 		}
-		if _, seen := r.byID[st.Ino]; seen {
-			return nil
-		}
 		inf := Classify(rel)
 		inf.ID = st.Ino
-		if inf.Kind == "container" && inf.Container != "" {
-			if n := r.dockerName(inf.Container); n != "" {
-				inf.Name = n
-			}
-		}
-		r.byID[st.Ino] = inf
+		found[st.Ino] = inf
 		return nil
 	})
+
+	r.mu.Lock()
+	need := []string{}
+	for _, inf := range found {
+		if inf.Kind != "container" || inf.Container == "" {
+			continue
+		}
+		if _, ok := r.names[inf.Container]; ok {
+			continue
+		}
+		if t, ok := r.nameFail[inf.Container]; ok && time.Since(t) < nameRetry {
+			continue
+		}
+		need = append(need, inf.Container)
+	}
+	r.mu.Unlock()
+
+	got := map[string]string{}
+	failed := []string{}
+	for _, id := range need {
+		if n := r.dockerName(id); n != "" {
+			got[id] = n
+		} else {
+			failed = append(failed, id)
+		}
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for id, n := range got {
+		r.names[id] = n
+		delete(r.nameFail, id)
+	}
+	for _, id := range failed {
+		r.nameFail[id] = time.Now()
+	}
+	// Rebuild: cgroups that disappeared are dropped, so the map stays bounded.
+	byID := make(map[uint64]Info, len(found))
+	for ino, inf := range found {
+		if n := r.names[inf.Container]; inf.Container != "" && n != "" {
+			inf.Name = n
+		}
+		byID[ino] = inf
+		delete(r.missing, ino)
+	}
+	// keep names of cgroups that just went away for a little while, so late
+	// events about them still read well
+	for ino, inf := range r.byID {
+		if _, ok := byID[ino]; !ok && len(byID) < 2*len(found)+64 {
+			byID[ino] = inf
+		}
+	}
+	r.byID = byID
 }
 
+// dockerName asks the Docker API for a container's name. No locks held.
 func (r *Resolver) dockerName(id string) string {
-	if n, ok := r.names[id]; ok {
-		return n
-	}
 	if _, err := os.Stat(r.DockerSocket); err != nil {
-		r.names[id] = ""
 		return ""
 	}
 	resp, err := r.dockerCli.Get("http://docker/containers/" + id + "/json")
@@ -135,13 +203,10 @@ func (r *Resolver) dockerName(id string) string {
 	var v struct {
 		Name string `json:"Name"`
 	}
-	if resp.StatusCode != 200 || json.NewDecoder(resp.Body).Decode(&v) != nil {
-		r.names[id] = ""
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(resp.Body).Decode(&v) != nil {
 		return ""
 	}
-	n := strings.TrimPrefix(v.Name, "/")
-	r.names[id] = n
-	return n
+	return strings.TrimPrefix(v.Name, "/")
 }
 
 var (

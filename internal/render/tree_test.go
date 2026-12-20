@@ -56,3 +56,15 @@ func TestJSON(t *testing.T) {
 		t.Fatalf("bad json: %s", b.String())
 	}
 }
+
+func TestCleanStripsEscapes(t *testing.T) {
+	d := sample()
+	d.Request.Comm = "evil\x1b]52;c;AAAA\x07"
+	d.Service.Name = "x\x1b[2Ky"
+	d.Summary = "\x9b31mfake"
+	var b bytes.Buffer
+	Tree(&b, d, Options{})
+	if strings.ContainsAny(b.String(), "\x1b\x07\u009b") {
+		t.Fatalf("control characters leaked: %q", b.String())
+	}
+}

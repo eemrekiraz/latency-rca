@@ -41,16 +41,16 @@ func Tree(w io.Writer, d analyze.Diagnosis, o Options) {
 		}
 		return code + s + reset
 	}
-	svc := d.Service.Name
+	svc := Clean(d.Service.Name)
 	if svc == "" || svc == "host" {
-		svc = r.Comm
+		svc = Clean(r.Comm)
 	}
 	client := ""
 	if r.Client.IsValid() {
 		client = " ← " + r.Client.String()
 	}
 	fmt.Fprintf(w, "%s %s  %s[%d] :%d%s  →  total %s\n",
-		c(dim, r.End.Format("15:04:05.000")), c(bold, svc), r.Comm, r.PID, r.Port, client,
+		c(dim, r.End.Format("15:04:05.000")), c(bold, svc), Clean(r.Comm), r.PID, r.Port, client,
 		c(bold, analyze.Ms(r.Total())))
 
 	parts := make([]analyze.Part, 0, len(d.Parts))
@@ -82,7 +82,7 @@ func Tree(w io.Writer, d analyze.Diagnosis, o Options) {
 			note = d.Summary
 		}
 		if note != "" {
-			fmt.Fprintf(w, "  %s %s  %s\n", cont, strings.Repeat(" ", width), c(dim, "("+note+")"))
+			fmt.Fprintf(w, "  %s %s  %s\n", cont, strings.Repeat(" ", width), c(dim, "("+Clean(note)+")"))
 		}
 	}
 }

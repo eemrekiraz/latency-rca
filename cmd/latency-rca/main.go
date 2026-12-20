@@ -168,12 +168,11 @@ func run(cfg config) error {
 	snap := func() {
 		c, err := p.Counters()
 		if err != nil {
+			// a partial snapshot would look like a usage spike next time
 			if snapErrs++; snapErrs <= 3 {
 				fmt.Fprintln(os.Stderr, "latency-rca: reading cgroup counters:", err)
 			}
-			if len(c.CPU) == 0 {
-				return
-			}
+			return
 		}
 		win.Add(analyze.Snapshot{At: time.Now(), CPU: c.CPU, IOBytes: c.IOBytes, IOOps: c.IOOps})
 	}
@@ -213,16 +212,24 @@ func run(cfg config) error {
 	_ = syscall.Getrusage(syscall.RUSAGE_SELF, &startRU)
 	sum := summary{Version: version, Ports: cfg.ports, Started: started, Causes: map[string]int{},
 		Culprits: map[string]int{}, MeanParts: map[string]float64{}, NCPU: ncpu}
-	var totals []time.Duration
+	var totals hist
+	readErrs := 0
 	partSum := map[analyze.Component]time.Duration{}
 
 	for {
 		r, err := p.Read()
+		if err == nil {
+			readErrs = 0
+		}
 		if err != nil {
 			if errors.Is(err, probe.ErrClosed) {
 				break
 			}
-			fmt.Fprintln(os.Stderr, "read:", err)
+			// back off so a persistent error cannot spin a CPU or flood stderr
+			if readErrs++; readErrs <= 5 {
+				fmt.Fprintln(os.Stderr, "read:", err)
+			}
+			time.Sleep(time.Duration(min(readErrs, 100)) * 10 * time.Millisecond)
 			continue
 		}
 		if cfg.ignoreComm[r.Comm] {
@@ -234,7 +241,7 @@ func run(cfg config) error {
 		}
 		d, slow := eng.Observe(r)
 		sum.Requests++
-		totals = append(totals, r.Total())
+		totals.add(r.Total())
 		if slow {
 			sum.Slow++
 			sum.Causes[string(d.Cause)]++
@@ -270,11 +277,8 @@ func run(cfg config) error {
 	if capNs > 0 {
 		sum.OverheadPct = 100 * float64(sum.BPFRuntimeNs+sum.UserCPUNs+sum.SysCPUNs) / capNs
 	}
-	sort.Slice(totals, func(i, j int) bool { return totals[i] < totals[j] })
-	if n := len(totals); n > 0 {
-		sum.P50Ms = float64(totals[n/2]) / 1e6
-		sum.P99Ms = float64(totals[(n*99)/100]) / 1e6
-	}
+	sum.P50Ms = float64(totals.quantile(0.50)) / 1e6
+	sum.P99Ms = float64(totals.quantile(0.99)) / 1e6
 	if sum.Slow > 0 {
 		for c, v := range partSum {
 			sum.MeanParts[string(c)] = float64(v) / float64(sum.Slow) / 1e6
@@ -285,7 +289,16 @@ func run(cfg config) error {
 
 	if cfg.summaryPath != "" {
 		b, _ := json.MarshalIndent(sum, "", "  ")
-		if err := os.WriteFile(cfg.summaryPath, append(b, '\n'), 0o644); err != nil {
+		// we run as root: never follow a symlink planted at the summary path
+		f, err := os.OpenFile(cfg.summaryPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|syscall.O_NOFOLLOW, 0o644)
+		if err != nil {
+			return err
+		}
+		if _, err := f.Write(append(b, '\n')); err != nil {
+			f.Close()
+			return err
+		}
+		if err := f.Close(); err != nil {
 			return err
 		}
 	}
@@ -303,11 +316,11 @@ func printSummary(w *os.File, s summary) {
 			fmt.Fprintf(w, "  %-10s %d\n", k, s.Causes[k])
 		}
 		if s.TopCulprit != "" {
-			fmt.Fprintf(w, "top culprit: %s (%d requests)\n", s.TopCulprit, s.Culprits[s.TopCulprit])
+			fmt.Fprintf(w, "top culprit: %s (%d requests)\n", render.Clean(s.TopCulprit), s.Culprits[s.TopCulprit])
 		}
 	}
 	if s.KernelDrops > 0 {
-		fmt.Fprintf(w, "warning: %d events dropped (ring buffer full)\n", s.KernelDrops)
+		fmt.Fprintf(w, "WARNING: %d request events dropped (ring buffer full); verdicts may miss requests\n", s.KernelDrops)
 	}
 	fmt.Fprintf(w, "tool overhead: %.2f%% of machine CPU", s.OverheadPct)
 	if !s.BPFStatsKnown {
@@ -345,7 +358,7 @@ func debugWindow(w *analyze.Window, names *cgroup.Resolver) {
 		if i == 5 {
 			break
 		}
-		fmt.Fprintf(&b, " %s=%.1f%%cpu/%dKiB", names.Lookup(u.CgroupID).Name, u.CPUPct, u.IOBytes>>10)
+		fmt.Fprintf(&b, " %s=%.1f%%cpu/%dKiB", render.Clean(names.Lookup(u.CgroupID).Name), u.CPUPct, u.IOBytes>>10)
 	}
 	fmt.Fprintln(os.Stderr, b.String())
 }

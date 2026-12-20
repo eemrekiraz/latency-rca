@@ -55,6 +55,22 @@ at least 20 ms) the root cause is the bucket with the largest excess over its
 own median. App time is weighted at 0.9 so an environmental cause wins a tie;
 the developer already sees app time in their profiler.
 
+A baseline that has been exceeded by every request for 5 minutes (at least
+1000 requests) is rebuilt: the service changed (a deploy, a new load level)
+and flagging everything forever would be useless.
+
+## Robustness
+
+* Per-cgroup kernel maps are LRU, so cgroup churn (CI jobs, short-lived pods)
+  evicts cold entries instead of silently stopping attribution.
+* cgroup names are resolved in the background; the event loop never waits on
+  cgroupfs walks or the Docker API.
+* Process and cgroup names are stripped of control characters before they are
+  printed, so a process cannot inject terminal escape sequences into the
+  operator's terminal.
+* Latency percentiles use a fixed-size log histogram (5% buckets), so memory
+  does not grow with run time.
+
 ## Overhead
 
 * All hot-path work is in-kernel map updates; nothing is copied to user space

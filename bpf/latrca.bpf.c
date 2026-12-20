@@ -118,22 +118,24 @@ struct {
 } sock_owner SEC(".maps");
 
 struct {
-	__uint(type, BPF_MAP_TYPE_HASH);
+	__uint(type, BPF_MAP_TYPE_LRU_HASH);
 	__uint(max_entries, 8192);
 	__type(key, __u64);
 	__type(value, __u64);
 } cg_cpu SEC(".maps");
 
 struct {
-	__uint(type, BPF_MAP_TYPE_HASH);
+	__uint(type, BPF_MAP_TYPE_LRU_HASH);
 	__uint(max_entries, 8192);
 	__type(key, __u64);
 	__type(value, struct cg_io);
 } cg_blkio SEC(".maps");
 
+/* Per-cgroup maps are LRU so cgroup churn (CI jobs, k8s pods) cannot fill
+ * them up and silently stop attribution; the coldest cgroups are evicted. */
 /* cgroup -> TCP retransmits on sockets owned by its request threads */
 struct {
-	__uint(type, BPF_MAP_TYPE_HASH);
+	__uint(type, BPF_MAP_TYPE_LRU_HASH);
 	__uint(max_entries, 8192);
 	__type(key, __u64);
 	__type(value, __u64);

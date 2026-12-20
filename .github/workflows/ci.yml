@@ -3,20 +3,22 @@ on:
   push:
     branches: [main]
   pull_request:
+permissions:
+  contents: read
 jobs:
   build:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: go.mod
       - name: Toolchain
         run: sudo apt-get update && sudo apt-get install -y clang llvm libbpf-dev
       - name: Generate eBPF objects
         run: make generate
-      - name: Vet and test
-        run: make vet test
+      - name: Vet and test (race detector)
+        run: make vet && go test -race ./...
       - name: Build
         run: make build
       - name: Load into the runner kernel (verifier check)

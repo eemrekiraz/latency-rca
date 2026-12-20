@@ -186,3 +186,17 @@ func TestFastRequestsSkipDiagnosis(t *testing.T) {
 		t.Fatal("DiagnoseAll should diagnose")
 	}
 }
+
+func TestBaselineResetsAfterLongSlowPeriod(t *testing.T) {
+	e := NewTestEngine(names, nil, 0)
+	warm(e)
+	r := req(0, 200*time.Millisecond, time.Millisecond, 5*time.Millisecond, 0)
+	for i := 0; i < ResetAfterRequests; i++ {
+		r.Start = t0.Add(time.Duration(i) * 400 * time.Millisecond)
+		r.End = r.Start.Add(206 * time.Millisecond)
+		e.Observe(r)
+	}
+	if e.Resets != 1 {
+		t.Fatalf("resets = %d", e.Resets)
+	}
+}

@@ -76,6 +76,8 @@ type Engine struct {
 	Now func() time.Time
 	// DiagnoseAll also builds verdicts for fast requests (for --all output).
 	DiagnoseAll bool
+	// Resets counts baseline rebuilds after long all-slow periods.
+	Resets int
 
 	mu   sync.Mutex
 	base map[uint16]*ring
@@ -97,6 +99,13 @@ func (e *Engine) span(r probe.Request) ([]Usage, time.Duration) {
 	return e.Window.Span(now.Add(-d), now, d)
 }
 
+// A baseline is rebuilt after this many consecutive slow requests spanning at
+// least ResetAfter.
+var (
+	ResetAfterRequests = 1000
+	ResetAfter         = 5 * time.Minute
+)
+
 // NewEngine returns an engine with sane defaults.
 func NewEngine(n Namer, w *Window, slow time.Duration) *Engine {
 	return &Engine{Names: n, Window: w, Slow: slow, BaselineSize: 512, MinBaseline: 30,
@@ -112,6 +121,9 @@ type ring struct {
 	dirty int    // samples added since the cached medians were computed
 	med   sample // cached medians
 	hasM  bool
+
+	slowStreak      int       // consecutive slow requests
+	slowStreakSince time.Time // when the streak started
 }
 
 func (r *ring) add(s sample) {
@@ -197,6 +209,18 @@ func (e *Engine) Observe(r probe.Request) (Diagnosis, bool) {
 	}
 	if !slow {
 		b.add(toSample(r))
+		b.slowStreak = 0
+	} else {
+		if b.slowStreak == 0 {
+			b.slowStreakSince = r.End
+		}
+		b.slowStreak++
+		// Everything has been "slow" for minutes: the service changed (deploy,
+		// new load level). Start a new baseline instead of flagging forever.
+		if b.slowStreak >= ResetAfterRequests && r.End.Sub(b.slowStreakSince) >= ResetAfter {
+			*b = ring{buf: make([]sample, 0, e.BaselineSize)}
+			e.Resets++
+		}
 	}
 	e.mu.Unlock()
 	if !slow && !e.DiagnoseAll {
