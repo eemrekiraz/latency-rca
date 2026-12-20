@@ -2,6 +2,9 @@ name: release
 on:
   push:
     tags: ["v*"]
+  # publishing a release in the GitHub UI also builds and attaches the .deb
+  release:
+    types: [published]
 permissions:
   contents: write
 jobs:
@@ -16,11 +19,12 @@ jobs:
           go-version-file: go.mod
       - run: sudo apt-get update && sudo apt-get install -y clang llvm libbpf-dev
       - run: go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.2
-      - run: make test deb VERSION=${GITHUB_REF_NAME}
+      - run: make test deb VERSION=${{ github.event.release.tag_name || github.ref_name }}
       - run: cd dist && sha256sum *.deb > SHA256SUMS
       - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           files: |
             dist/*.deb
             dist/SHA256SUMS
+          tag_name: ${{ github.event.release.tag_name || github.ref_name }}
           generate_release_notes: true
