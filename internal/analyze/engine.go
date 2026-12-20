@@ -277,7 +277,7 @@ func (e *Engine) explain(d *Diagnosis) {
 		if u := e.topIO(r, r.CgroupID); u.CgroupID != 0 {
 			inf := e.name(u.CgroupID)
 			d.Culprit, d.Kind = inf.Name, "container"
-			d.Summary = fmt.Sprintf("disk contention: %q is issuing %s/s (%d IOPS) on the same machine",
+			d.Summary = fmt.Sprintf("disk contention: %q is submitting %s/s of I/O (%d bios/s) to shared storage",
 				inf.Name, bytesHuman(u.IOBytes), u.IOOps)
 			return
 		}
