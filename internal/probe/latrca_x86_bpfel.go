@@ -91,21 +91,27 @@ const (
 	latrcaMapCpuLast               = "cpu_last"
 	latrcaMapEvents                = "events"
 	latrcaMapRecvArgs              = "recv_args"
+	latrcaMapSkWaking              = "sk_waking"
 	latrcaMapSockOwner             = "sock_owner"
 	latrcaMapThreads               = "threads"
 	latrcaProgFeInetStreamConnect  = "fe_inet_stream_connect"
+	latrcaProgFeSockDefReadable    = "fe_sock_def_readable"
 	latrcaProgFeTcpRecvmsg         = "fe_tcp_recvmsg"
 	latrcaProgFeTcpSendmsg         = "fe_tcp_sendmsg"
 	latrcaProgFxInetStreamConnect  = "fx_inet_stream_connect"
+	latrcaProgFxSockDefReadable    = "fx_sock_def_readable"
 	latrcaProgFxTcpRecvmsg         = "fx_tcp_recvmsg"
 	latrcaProgFxTcpSendmsg         = "fx_tcp_sendmsg"
 	latrcaProgHandleSchedSwitch    = "handle_sched_switch"
 	latrcaProgHandleSchedWakeup    = "handle_sched_wakeup"
 	latrcaProgHandleSchedWakeupNew = "handle_sched_wakeup_new"
+	latrcaProgHandleSchedWaking    = "handle_sched_waking"
 	latrcaProgKpInetStreamConnect  = "kp_inet_stream_connect"
+	latrcaProgKpSockDefReadable    = "kp_sock_def_readable"
 	latrcaProgKpTcpRecvmsg         = "kp_tcp_recvmsg"
 	latrcaProgKpTcpSendmsg         = "kp_tcp_sendmsg"
 	latrcaProgKrpInetStreamConnect = "krp_inet_stream_connect"
+	latrcaProgKrpSockDefReadable   = "krp_sock_def_readable"
 	latrcaProgKrpTcpRecvmsg        = "krp_tcp_recvmsg"
 	latrcaProgKrpTcpSendmsg        = "krp_tcp_sendmsg"
 	latrcaProgTpBlockBioQueue      = "tp_block_bio_queue"
@@ -160,18 +166,23 @@ type latrcaSpecs struct {
 // It can be passed ebpf.CollectionSpec.Assign.
 type latrcaProgramSpecs struct {
 	FeInetStreamConnect  *ebpf.ProgramSpec `ebpf:"fe_inet_stream_connect"`
+	FeSockDefReadable    *ebpf.ProgramSpec `ebpf:"fe_sock_def_readable"`
 	FeTcpRecvmsg         *ebpf.ProgramSpec `ebpf:"fe_tcp_recvmsg"`
 	FeTcpSendmsg         *ebpf.ProgramSpec `ebpf:"fe_tcp_sendmsg"`
 	FxInetStreamConnect  *ebpf.ProgramSpec `ebpf:"fx_inet_stream_connect"`
+	FxSockDefReadable    *ebpf.ProgramSpec `ebpf:"fx_sock_def_readable"`
 	FxTcpRecvmsg         *ebpf.ProgramSpec `ebpf:"fx_tcp_recvmsg"`
 	FxTcpSendmsg         *ebpf.ProgramSpec `ebpf:"fx_tcp_sendmsg"`
 	HandleSchedSwitch    *ebpf.ProgramSpec `ebpf:"handle_sched_switch"`
 	HandleSchedWakeup    *ebpf.ProgramSpec `ebpf:"handle_sched_wakeup"`
 	HandleSchedWakeupNew *ebpf.ProgramSpec `ebpf:"handle_sched_wakeup_new"`
+	HandleSchedWaking    *ebpf.ProgramSpec `ebpf:"handle_sched_waking"`
 	KpInetStreamConnect  *ebpf.ProgramSpec `ebpf:"kp_inet_stream_connect"`
+	KpSockDefReadable    *ebpf.ProgramSpec `ebpf:"kp_sock_def_readable"`
 	KpTcpRecvmsg         *ebpf.ProgramSpec `ebpf:"kp_tcp_recvmsg"`
 	KpTcpSendmsg         *ebpf.ProgramSpec `ebpf:"kp_tcp_sendmsg"`
 	KrpInetStreamConnect *ebpf.ProgramSpec `ebpf:"krp_inet_stream_connect"`
+	KrpSockDefReadable   *ebpf.ProgramSpec `ebpf:"krp_sock_def_readable"`
 	KrpTcpRecvmsg        *ebpf.ProgramSpec `ebpf:"krp_tcp_recvmsg"`
 	KrpTcpSendmsg        *ebpf.ProgramSpec `ebpf:"krp_tcp_sendmsg"`
 	TpBlockBioQueue      *ebpf.ProgramSpec `ebpf:"tp_block_bio_queue"`
@@ -189,6 +200,7 @@ type latrcaMapSpecs struct {
 	CpuLast   *ebpf.MapSpec `ebpf:"cpu_last"`
 	Events    *ebpf.MapSpec `ebpf:"events"`
 	RecvArgs  *ebpf.MapSpec `ebpf:"recv_args"`
+	SkWaking  *ebpf.MapSpec `ebpf:"sk_waking"`
 	SockOwner *ebpf.MapSpec `ebpf:"sock_owner"`
 	Threads   *ebpf.MapSpec `ebpf:"threads"`
 }
@@ -231,6 +243,7 @@ type latrcaMaps struct {
 	CpuLast   *ebpf.Map `ebpf:"cpu_last"`
 	Events    *ebpf.Map `ebpf:"events"`
 	RecvArgs  *ebpf.Map `ebpf:"recv_args"`
+	SkWaking  *ebpf.Map `ebpf:"sk_waking"`
 	SockOwner *ebpf.Map `ebpf:"sock_owner"`
 	Threads   *ebpf.Map `ebpf:"threads"`
 }
@@ -244,6 +257,7 @@ func (m *latrcaMaps) Close() error {
 		m.CpuLast,
 		m.Events,
 		m.RecvArgs,
+		m.SkWaking,
 		m.SockOwner,
 		m.Threads,
 	)
@@ -265,18 +279,23 @@ type latrcaVariables struct {
 // It can be passed to loadLatrcaObjects or ebpf.CollectionSpec.LoadAndAssign.
 type latrcaPrograms struct {
 	FeInetStreamConnect  *ebpf.Program `ebpf:"fe_inet_stream_connect"`
+	FeSockDefReadable    *ebpf.Program `ebpf:"fe_sock_def_readable"`
 	FeTcpRecvmsg         *ebpf.Program `ebpf:"fe_tcp_recvmsg"`
 	FeTcpSendmsg         *ebpf.Program `ebpf:"fe_tcp_sendmsg"`
 	FxInetStreamConnect  *ebpf.Program `ebpf:"fx_inet_stream_connect"`
+	FxSockDefReadable    *ebpf.Program `ebpf:"fx_sock_def_readable"`
 	FxTcpRecvmsg         *ebpf.Program `ebpf:"fx_tcp_recvmsg"`
 	FxTcpSendmsg         *ebpf.Program `ebpf:"fx_tcp_sendmsg"`
 	HandleSchedSwitch    *ebpf.Program `ebpf:"handle_sched_switch"`
 	HandleSchedWakeup    *ebpf.Program `ebpf:"handle_sched_wakeup"`
 	HandleSchedWakeupNew *ebpf.Program `ebpf:"handle_sched_wakeup_new"`
+	HandleSchedWaking    *ebpf.Program `ebpf:"handle_sched_waking"`
 	KpInetStreamConnect  *ebpf.Program `ebpf:"kp_inet_stream_connect"`
+	KpSockDefReadable    *ebpf.Program `ebpf:"kp_sock_def_readable"`
 	KpTcpRecvmsg         *ebpf.Program `ebpf:"kp_tcp_recvmsg"`
 	KpTcpSendmsg         *ebpf.Program `ebpf:"kp_tcp_sendmsg"`
 	KrpInetStreamConnect *ebpf.Program `ebpf:"krp_inet_stream_connect"`
+	KrpSockDefReadable   *ebpf.Program `ebpf:"krp_sock_def_readable"`
 	KrpTcpRecvmsg        *ebpf.Program `ebpf:"krp_tcp_recvmsg"`
 	KrpTcpSendmsg        *ebpf.Program `ebpf:"krp_tcp_sendmsg"`
 	TpBlockBioQueue      *ebpf.Program `ebpf:"tp_block_bio_queue"`
@@ -286,18 +305,23 @@ type latrcaPrograms struct {
 func (p *latrcaPrograms) Close() error {
 	return _LatrcaClose(
 		p.FeInetStreamConnect,
+		p.FeSockDefReadable,
 		p.FeTcpRecvmsg,
 		p.FeTcpSendmsg,
 		p.FxInetStreamConnect,
+		p.FxSockDefReadable,
 		p.FxTcpRecvmsg,
 		p.FxTcpSendmsg,
 		p.HandleSchedSwitch,
 		p.HandleSchedWakeup,
 		p.HandleSchedWakeupNew,
+		p.HandleSchedWaking,
 		p.KpInetStreamConnect,
+		p.KpSockDefReadable,
 		p.KpTcpRecvmsg,
 		p.KpTcpSendmsg,
 		p.KrpInetStreamConnect,
+		p.KrpSockDefReadable,
 		p.KrpTcpRecvmsg,
 		p.KrpTcpSendmsg,
 		p.TpBlockBioQueue,

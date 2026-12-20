@@ -70,9 +70,9 @@ type Probe struct {
 }
 
 var fentryProgs = []string{"fe_tcp_recvmsg", "fx_tcp_recvmsg", "fe_tcp_sendmsg", "fx_tcp_sendmsg",
-	"fe_inet_stream_connect", "fx_inet_stream_connect"}
+	"fe_inet_stream_connect", "fx_inet_stream_connect", "fe_sock_def_readable", "fx_sock_def_readable"}
 var kprobeProgs = []string{"kp_tcp_recvmsg", "krp_tcp_recvmsg", "kp_tcp_sendmsg", "krp_tcp_sendmsg",
-	"kp_inet_stream_connect", "krp_inet_stream_connect"}
+	"kp_inet_stream_connect", "krp_inet_stream_connect", "kp_sock_def_readable", "krp_sock_def_readable"}
 
 // Load verifies, loads and attaches all programs. It prefers fentry/fexit and
 // falls back to kprobes on kernels without trampolines or bpf_get_func_ret.
@@ -114,6 +114,9 @@ func load(o Options, flavour string) (*Probe, error) {
 	if flavour == "kprobe" {
 		drop = fentryProgs
 	}
+	if flavour == "none" { // tests: scheduler programs only
+		drop = append(append([]string{}, kprobeProgs...), fentryProgs...)
+	}
 	for _, n := range drop {
 		delete(spec.Programs, n)
 	}
@@ -142,6 +145,7 @@ func load(o Options, flavour string) (*Probe, error) {
 		func() error { return tracing("handle_sched_switch") },
 		func() error { return tracing("handle_sched_wakeup") },
 		func() error { return tracing("handle_sched_wakeup_new") },
+		func() error { return tracing("handle_sched_waking") },
 		func() error {
 			l, err := link.Tracepoint("tcp", "tcp_retransmit_skb", prog("tp_tcp_retransmit"), nil)
 			return add("tcp_retransmit_skb", l, err)
@@ -151,13 +155,15 @@ func load(o Options, flavour string) (*Probe, error) {
 			return add("block_bio_queue", l, err)
 		},
 	}
-	if flavour == "fentry" {
+	if flavour == "none" {
+		// nothing more
+	} else if flavour == "fentry" {
 		for _, n := range fentryProgs {
 			n := n
 			steps = append(steps, func() error { return tracing(n) })
 		}
 	} else {
-		for _, fn := range []string{"tcp_recvmsg", "tcp_sendmsg", "inet_stream_connect"} {
+		for _, fn := range []string{"tcp_recvmsg", "tcp_sendmsg", "inet_stream_connect", "sock_def_readable"} {
 			fn := fn
 			short := strings.TrimPrefix(fn, "")
 			steps = append(steps,
@@ -256,23 +262,19 @@ func (p *Probe) Counters() (CgroupCounters, error) {
 	for it.Next(&k, &v) {
 		c.CPU[k] = time.Duration(v)
 	}
-	if err := it.Err(); err != nil {
-		return c, err
-	}
+	errCPU := it.Err()
 	var io latrcaCgIo
 	it = p.coll.Maps["cg_blkio"].Iterate()
 	for it.Next(&k, &io) {
 		c.IOBytes[k] = io.Bytes
 		c.IOOps[k] = io.Ops
 	}
-	if err := it.Err(); err != nil {
-		return c, err
-	}
+	errIO := it.Err()
 	it = p.coll.Maps["cg_retrans"].Iterate()
 	for it.Next(&k, &v) {
 		c.Retransmit[k] = v
 	}
-	return c, it.Err()
+	return c, errors.Join(errCPU, errIO, it.Err())
 }
 
 // Stats returns kernel-side counters: events sent, events dropped, retransmits seen.

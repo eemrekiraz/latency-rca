@@ -42,6 +42,7 @@ type Diagnosis struct {
 	Excess   time.Duration `json:"excess_ns"`
 	Culprit  string        `json:"culprit,omitempty"`
 	Kind     string        `json:"culprit_kind,omitempty"` // container, address, self
+	CPUPct   float64       `json:"culprit_cpu_pct,omitempty"`
 	Summary  string        `json:"summary"`
 	Parts    []Part        `json:"parts"`
 	Baseline bool          `json:"baseline_ready"`
@@ -216,6 +217,7 @@ func (e *Engine) explain(d *Diagnosis) {
 				d.Kind = inf.Kind
 			}
 			pct := e.cpuPct(r, top)
+			d.CPUPct = pct
 			d.Summary = fmt.Sprintf("noisy neighbour: %q held the CPU for %s of the %s queue wait (%.0f%% of machine CPU)",
 				inf.Name, ms(topWait), ms(r.RunQueue), pct)
 			return

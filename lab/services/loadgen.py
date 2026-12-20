@@ -14,6 +14,7 @@ import urllib.parse
 
 def client(u, rate, stop_at, out, errors):
     c = None
+    target = (u.path or "/") + ("?" + u.query if u.query else "")
     gap = 1.0 / rate if rate > 0 else 0
     nxt = time.monotonic()
     while time.monotonic() < stop_at:
@@ -21,7 +22,7 @@ def client(u, rate, stop_at, out, errors):
             if c is None:
                 c = http.client.HTTPConnection(u.hostname, u.port or 80, timeout=30)
             t0 = time.monotonic()
-            c.request("GET", u.path or "/")
+            c.request("GET", target)
             r = c.getresponse()
             r.read()
             out.append(time.monotonic() - t0)

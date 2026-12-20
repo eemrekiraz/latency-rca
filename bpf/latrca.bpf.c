@@ -146,6 +146,16 @@ struct {
 	__type(value, __u64);
 } cpu_last SEC(".maps");
 
+/* sock whose data-ready callback is running on this CPU (0 = none). Wakeups
+ * issued while it is set are wakeups by network data: the woken thread was
+ * waiting for the network, whether in recv(), poll(), select() or epoll. */
+struct {
+	__uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
+	__uint(max_entries, 1);
+	__type(key, __u32);
+	__type(value, __u64);
+} sk_waking SEC(".maps");
+
 struct {
 	__uint(type, BPF_MAP_TYPE_RINGBUF);
 	__uint(max_entries, 1 << 22);
@@ -310,6 +320,65 @@ static __always_inline void on_wakeup(struct task_struct *p)
 	/* Idle thread woken up: open a provisional window. If it reads a new
 	 * request before blocking again, the window becomes the request. */
 	reset_window(t, now, ST_RUNQ);
+}
+
+/* sched_waking runs in the waker's context (sched_wakeup may run later on
+ * the target CPU), so this is where we can see *why* a thread is woken. */
+SEC("tp_btf/sched_waking")
+int BPF_PROG(handle_sched_waking, struct task_struct *p)
+{
+	__u32 zero = 0;
+	__u64 *skp = bpf_map_lookup_elem(&sk_waking, &zero);
+	if (!skp || !*skp)
+		return 0;
+	__u32 tid = BPF_CORE_READ(p, pid);
+	struct thr *t = bpf_map_lookup_elem(&threads, &tid);
+	if (!t || !t->active || t->state != ST_BLOCKED)
+		return 0;
+	if (*skp == t->server_sk)
+		return 0;
+	if (t->blk == BLK_OTHER) {
+		t->blk = BLK_NET;
+		sk_peer((struct sock *)*skp, &t->net_peer);
+		bpf_map_update_elem(&sock_owner, skp, &tid, BPF_ANY);
+	}
+	return 0;
+}
+
+static __always_inline void set_sk_waking(__u64 sk)
+{
+	__u32 zero = 0;
+	__u64 *v = bpf_map_lookup_elem(&sk_waking, &zero);
+	if (v)
+		*v = sk;
+}
+
+SEC("fentry/sock_def_readable")
+int BPF_PROG(fe_sock_def_readable, struct sock *sk)
+{
+	set_sk_waking((__u64)sk);
+	return 0;
+}
+
+SEC("fexit/sock_def_readable")
+int BPF_PROG(fx_sock_def_readable, struct sock *sk)
+{
+	set_sk_waking(0);
+	return 0;
+}
+
+SEC("kprobe/sock_def_readable")
+int BPF_KPROBE(kp_sock_def_readable, struct sock *sk)
+{
+	set_sk_waking((__u64)sk);
+	return 0;
+}
+
+SEC("kretprobe/sock_def_readable")
+int BPF_KRETPROBE(krp_sock_def_readable)
+{
+	set_sk_waking(0);
+	return 0;
 }
 
 SEC("tp_btf/sched_wakeup")

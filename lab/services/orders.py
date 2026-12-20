@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Lab service "orders": a thread-per-connection HTTP/1.1 server.
+"""Lab service "orders": a process-per-connection (pre-fork style) HTTP/1.1 server.
+
+Process-per-connection like gunicorn sync workers, PHP-FPM or Apache prefork:
+no shared interpreter lock, so a request only waits for what we inject.
 
 Each GET /api/orders does three things, so every resource is on the path:
   1. ~WORK_MS of CPU work (application code)
@@ -13,7 +16,8 @@ import os
 import random
 import threading
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import socketserver
+from http.server import BaseHTTPRequestHandler, HTTPServer
 
 PORT = int(os.environ.get("PORT", "8080"))
 INVENTORY = os.environ.get("INVENTORY", "127.0.0.1:9000")
@@ -113,7 +117,10 @@ class H(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     ensure_data()
-    ThreadingHTTPServer.daemon_threads = True
-    ThreadingHTTPServer.request_queue_size = 256
+    class Server(socketserver.ForkingMixIn, HTTPServer):
+        request_queue_size = 256
+        max_children = 256
+        block_on_close = False
+
     print(f"orders on :{PORT}, inventory={INVENTORY}", flush=True)
-    ThreadingHTTPServer(("0.0.0.0", PORT), H).serve_forever()
+    Server(("0.0.0.0", PORT), H).serve_forever()

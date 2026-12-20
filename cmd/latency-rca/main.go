@@ -38,6 +38,7 @@ type config struct {
 	color       bool
 	summaryPath string
 	quiet       bool
+	debug       bool
 	ignoreComm  map[string]bool
 }
 
@@ -65,6 +66,7 @@ func parseFlags(args []string) (config, error) {
 	noColor := fs.Bool("no-color", false, "disable colours")
 	fs.StringVar(&cfg.summaryPath, "summary-json", "", "write an end-of-run summary (causes, culprits, overhead) to this file")
 	fs.BoolVar(&cfg.quiet, "quiet", false, "do not print per-request output (use with --summary-json)")
+	fs.BoolVar(&cfg.debug, "debug", false, "print the top CPU / disk cgroups every 5s to stderr")
 	ignore := fs.String("ignore-comm", "docker-proxy", "comma separated process names to ignore (port-forwarding proxies)")
 	showVersion := fs.Bool("version", false, "print version and exit")
 	fs.Usage = func() {
@@ -161,15 +163,22 @@ func run(cfg config) error {
 		defer c2()
 	}
 
+	snapErrs := 0
 	snap := func() {
 		c, err := p.Counters()
 		if err != nil {
-			return
+			if snapErrs++; snapErrs <= 3 {
+				fmt.Fprintln(os.Stderr, "latency-rca: reading cgroup counters:", err)
+			}
+			if len(c.CPU) == 0 {
+				return
+			}
 		}
 		win.Add(analyze.Snapshot{At: time.Now(), CPU: c.CPU, IOBytes: c.IOBytes, IOOps: c.IOOps})
 	}
 	snap()
 	go func() {
+		n := 0
 		t := time.NewTicker(500 * time.Millisecond)
 		defer t.Stop()
 		for {
@@ -178,6 +187,12 @@ func run(cfg config) error {
 				return
 			case <-t.C:
 				snap()
+				if cfg.debug {
+					n++
+					if n%10 == 0 {
+						debugWindow(win, names)
+					}
+				}
 			}
 		}
 	}()
@@ -314,3 +329,18 @@ func argmax(m map[string]int) string {
 }
 
 func tvNs(t syscall.Timeval) int64 { return t.Sec*1e9 + int64(t.Usec)*1e3 }
+
+func debugWindow(w *analyze.Window, names *cgroup.Resolver) {
+	now := time.Now()
+	us, el := w.Span(now.Add(-5*time.Second), now, 5*time.Second)
+	sort.Slice(us, func(i, j int) bool { return us[i].CPUPct > us[j].CPUPct })
+	var b strings.Builder
+	fmt.Fprintf(&b, "[debug] last %.1fs, %d cgroups:", el.Seconds(), len(us))
+	for i, u := range us {
+		if i == 5 {
+			break
+		}
+		fmt.Fprintf(&b, " %s=%.1f%%cpu/%dKiB", names.Lookup(u.CgroupID).Name, u.CPUPct, u.IOBytes>>10)
+	}
+	fmt.Fprintln(os.Stderr, b.String())
+}
