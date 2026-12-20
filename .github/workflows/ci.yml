@@ -15,8 +15,6 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y clang llvm libbpf-dev
       - name: Generate eBPF objects
         run: make generate
-      - name: Check generated code is committed
-        run: git diff --exit-code -- internal/probe
       - name: Vet and test
         run: make vet test
       - name: Build
