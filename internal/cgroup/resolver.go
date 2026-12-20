@@ -36,6 +36,7 @@ type Resolver struct {
 	lastWalk  time.Time
 	dockerCli *http.Client
 	names     map[string]string // container id -> name
+	missing   map[uint64]time.Time
 }
 
 // NewResolver returns a resolver using the default paths.
@@ -48,6 +49,7 @@ func NewResolver() *Resolver {
 func (r *Resolver) init() {
 	r.byID = map[uint64]Info{}
 	r.names = map[string]string{}
+	r.missing = map[uint64]time.Time{}
 	sock := r.DockerSocket
 	r.dockerCli = &http.Client{
 		Timeout: 2 * time.Second,
@@ -71,11 +73,15 @@ func (r *Resolver) Lookup(id uint64) Info {
 	if inf, ok := r.byID[id]; ok {
 		return inf
 	}
-	if time.Since(r.lastWalk) > time.Second {
+	// Unknown IDs (e.g. cgroups that already went away) trigger at most one
+	// rescan per 10s each, and all rescans at most one per second.
+	if t, ok := r.missing[id]; (!ok || time.Since(t) > 10*time.Second) && time.Since(r.lastWalk) > time.Second {
 		r.walk()
 		if inf, ok := r.byID[id]; ok {
+			delete(r.missing, id)
 			return inf
 		}
+		r.missing[id] = time.Now()
 	}
 	return Info{ID: id, Kind: "unknown", Name: "cgroup#" + itoa(id)}
 }

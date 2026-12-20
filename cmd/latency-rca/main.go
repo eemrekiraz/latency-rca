@@ -154,6 +154,7 @@ func run(cfg config) error {
 	win := analyze.NewWindow(ncpu, 60*time.Second)
 	names := cgroup.NewResolver()
 	eng := analyze.NewEngine(names, win, cfg.slow)
+	eng.DiagnoseAll = cfg.all
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()

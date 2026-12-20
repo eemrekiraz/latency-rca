@@ -91,8 +91,8 @@ func TestSelfContention(t *testing.T) {
 	r := req(120*time.Millisecond, 2*time.Millisecond, time.Millisecond, 6*time.Millisecond, 0)
 	r.Blame = []probe.Blame{{CgroupID: cgSelf, Wait: 120 * time.Millisecond}}
 	d, _ := e.Observe(r)
-	if d.Cause != CPUQueue || d.Kind != "self" {
-		t.Fatalf("got %s/%s", d.Cause, d.Kind)
+	if d.Cause != App || d.Kind != "self" || d.RootPart != CPUQueue {
+		t.Fatalf("got %s/%s/%s", d.Cause, d.Kind, d.RootPart)
 	}
 }
 
@@ -159,5 +159,30 @@ func TestAutoThreshold(t *testing.T) {
 	warm(e) // total ~8.2ms -> 3x = 24.6ms
 	if got := e.Threshold(8080); got < 20*time.Millisecond || got > 30*time.Millisecond {
 		t.Fatalf("warm threshold %v", got)
+	}
+}
+
+func TestIdleWakeup(t *testing.T) {
+	e := NewTestEngine(names, window(0, 0), 0)
+	warm(e)
+	r := req(90*time.Millisecond, 2*time.Millisecond, time.Millisecond, 6*time.Millisecond, 0)
+	r.Blame = []probe.Blame{{CgroupID: 0, Wait: 80 * time.Millisecond}, {CgroupID: cgSelf, Wait: 10 * time.Millisecond}}
+	d, _ := e.Observe(r)
+	if d.Cause != CPUQueue || d.Culprit != "cpu wakeup" {
+		t.Fatalf("got %s/%s", d.Cause, d.Culprit)
+	}
+}
+
+func TestFastRequestsSkipDiagnosis(t *testing.T) {
+	e := NewTestEngine(names, window(0, 0), 0)
+	warm(e)
+	d, slow := e.Observe(req(0, 2*time.Millisecond, time.Millisecond, 5*time.Millisecond, 0))
+	if slow || len(d.Parts) != 0 {
+		t.Fatalf("fast request should not be diagnosed: %+v", d)
+	}
+	e.DiagnoseAll = true
+	d, _ = e.Observe(req(0, 2*time.Millisecond, time.Millisecond, 5*time.Millisecond, 0))
+	if len(d.Parts) == 0 {
+		t.Fatal("DiagnoseAll should diagnose")
 	}
 }

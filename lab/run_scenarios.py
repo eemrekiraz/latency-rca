@@ -139,33 +139,42 @@ def run_one(sc, args, run_dir, idx, inv_ip):
 
 
 def overhead(args, run_dir):
-    """Same load with and without the tool; plus the tool's own CPU accounting."""
+    """Same load with and without the tool, in ABBA order after a warm-up, plus
+    the tool's own CPU accounting (user+sys of the process and eBPF run time)."""
     clear_faults()
     url = f"http://{args.orders_ip}:8080/api/orders"
     sh("sysctl -w kernel.bpf_stats_enabled=1")
-    out = {}
-    for rnd in range(args.overhead_rounds):
-        off = loadgen(url, args.overhead_secs, args.overhead_rps, clients=16)
-        sp = os.path.join(run_dir, f"overhead-summary-{rnd}.json")
+    loadgen(url, 15, args.overhead_rps, clients=16)  # warm-up, discarded
+    out = {"rounds": []}
+    order = []
+    for _ in range(args.overhead_rounds):
+        order += [False, True, True, False]
+    off_runs, on_runs = [], []
+    for i, with_tool in enumerate(order):
+        if not with_tool:
+            off_runs.append(loadgen(url, args.overhead_secs, args.overhead_rps, clients=16))
+            continue
+        sp = os.path.join(run_dir, f"overhead-summary-{i}.json")
         tool = subprocess.Popen([args.tool, "--port", "8080", "--quiet", "--duration", f"{args.overhead_secs + 4}s",
                                  "--summary-json", sp], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         time.sleep(2)
         on = loadgen(url, args.overhead_secs, args.overhead_rps, clients=16)
         tool.wait(timeout=args.overhead_secs + 30)
         s = json.load(open(sp))
-        out.setdefault("rounds", []).append(dict(without_tool=off, with_tool=on, tool=dict(
-            overhead_pct=s["overhead_pct_of_machine"], bpf_runtime_ns=s["bpf_runtime_ns"],
-            bpf_run_count=s["bpf_run_count"], user_cpu_ns=s["tool_user_cpu_ns"], sys_cpu_ns=s["tool_sys_cpu_ns"],
-            seconds=s["seconds"], requests=s["requests"], drops=s["kernel_drops"])))
+        on["tool"] = dict(overhead_pct=s["overhead_pct_of_machine"], bpf_runtime_ns=s["bpf_runtime_ns"],
+                          bpf_run_count=s["bpf_run_count"], user_cpu_ns=s["tool_user_cpu_ns"],
+                          sys_cpu_ns=s["tool_sys_cpu_ns"], seconds=s["seconds"], requests=s["requests"],
+                          drops=s["kernel_drops"])
+        on_runs.append(on)
     sh("sysctl -w kernel.bpf_stats_enabled=0")
-    r = out["rounds"]
-    out["mean_overhead_pct"] = sum(x["tool"]["overhead_pct"] for x in r) / len(r)
-    out["mean_p50_without_ms"] = sum(x["without_tool"]["p50_ms"] for x in r) / len(r)
-    out["mean_p50_with_ms"] = sum(x["with_tool"]["p50_ms"] for x in r) / len(r)
-    out["mean_p99_without_ms"] = sum(x["without_tool"]["p99_ms"] for x in r) / len(r)
-    out["mean_p99_with_ms"] = sum(x["with_tool"]["p99_ms"] for x in r) / len(r)
-    out["mean_rps_without"] = sum(x["without_tool"]["rps"] for x in r) / len(r)
-    out["mean_rps_with"] = sum(x["with_tool"]["rps"] for x in r) / len(r)
+    out["without_tool"], out["with_tool"] = off_runs, on_runs
+    mean = lambda xs, k: sum(x[k] for x in xs) / len(xs)
+    out["mean_overhead_pct"] = sum(x["tool"]["overhead_pct"] for x in on_runs) / len(on_runs)
+    out["mean_bpf_pct"] = sum(100 * x["tool"]["bpf_runtime_ns"] / (x["tool"]["seconds"] * 1e9 * os.cpu_count())
+                              for x in on_runs) / len(on_runs)
+    out["mean_p50_without_ms"], out["mean_p50_with_ms"] = mean(off_runs, "p50_ms"), mean(on_runs, "p50_ms")
+    out["mean_p99_without_ms"], out["mean_p99_with_ms"] = mean(off_runs, "p99_ms"), mean(on_runs, "p99_ms")
+    out["mean_rps_without"], out["mean_rps_with"] = mean(off_runs, "rps"), mean(on_runs, "rps")
     return out
 
 
@@ -183,7 +192,8 @@ def write_md(run_dir, results, ov, meta):
     if ov:
         lines += ["", "## Overhead", "",
                   f"Tool CPU (eBPF programs + user space) = **{ov['mean_overhead_pct']:.2f}% of machine CPU** "
-                  f"at ~{ov['mean_rps_with']:.0f} req/s.", "",
+                  f"at ~{ov['mean_rps_with']:.0f} req/s (eBPF programs alone: {ov['mean_bpf_pct']:.2f}%). "
+                  f"Runs alternate without/with/with/without after a warm-up.", "",
                   "| | without tool | with tool |", "|---|---|---|",
                   f"| p50 latency | {ov['mean_p50_without_ms']:.2f} ms | {ov['mean_p50_with_ms']:.2f} ms |",
                   f"| p99 latency | {ov['mean_p99_without_ms']:.2f} ms | {ov['mean_p99_with_ms']:.2f} ms |",
@@ -206,7 +216,7 @@ def main():
     ap.add_argument("--rps", type=float, default=30)
     ap.add_argument("--overhead-rps", type=float, default=80)
     ap.add_argument("--overhead-secs", type=int, default=30)
-    ap.add_argument("--overhead-rounds", type=int, default=3)
+    ap.add_argument("--overhead-rounds", type=int, default=2, help="ABBA blocks")
     ap.add_argument("--skip-overhead", action="store_true")
     ap.add_argument("--out", default=os.path.join(HERE, "results"))
     args = ap.parse_args()

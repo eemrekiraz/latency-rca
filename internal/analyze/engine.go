@@ -4,6 +4,7 @@ package analyze
 import (
 	"fmt"
 	"net/netip"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -46,6 +47,10 @@ type Diagnosis struct {
 	Summary  string        `json:"summary"`
 	Parts    []Part        `json:"parts"`
 	Baseline bool          `json:"baseline_ready"`
+	// RootPart is the timeline line marked as root cause. It differs from
+	// Cause when e.g. the service queues behind its own threads: the time is
+	// CPU queueing, but the cause is the application.
+	RootPart Component `json:"root_part"`
 }
 
 // Namer resolves cgroup IDs; cgroup.Resolver implements it.
@@ -69,6 +74,8 @@ type Engine struct {
 	// diagnosed within milliseconds of finishing, so "the last N seconds up to
 	// now" covers the request without relying on kernel/user clock mapping.
 	Now func() time.Time
+	// DiagnoseAll also builds verdicts for fast requests (for --all output).
+	DiagnoseAll bool
 
 	mu   sync.Mutex
 	base map[uint16]*ring
@@ -99,12 +106,16 @@ func NewEngine(n Namer, w *Window, slow time.Duration) *Engine {
 type sample [6]time.Duration // CPUQueue, Network, Disk, App, Other, Total
 
 type ring struct {
-	buf  []sample
-	next int
-	full bool
+	buf   []sample
+	next  int
+	full  bool
+	dirty int    // samples added since the cached medians were computed
+	med   sample // cached medians
+	hasM  bool
 }
 
 func (r *ring) add(s sample) {
+	r.dirty++
 	if !r.full && len(r.buf) < cap(r.buf) {
 		r.buf = append(r.buf, s)
 		return
@@ -114,7 +125,19 @@ func (r *ring) add(s sample) {
 	r.next = (r.next + 1) % len(r.buf)
 }
 
+// medians are recomputed at most every 16 new samples (or while the ring is
+// still small); sorting on every request dominated the tool's CPU use.
 func (r *ring) medians() sample {
+	if r.hasM && (r.dirty < 16 || len(r.buf) >= 256 && r.dirty < 32) {
+		return r.med
+	}
+	r.med = r.computeMedians()
+	r.hasM = true
+	r.dirty = 0
+	return r.med
+}
+
+func (r *ring) computeMedians() sample {
 	var m sample
 	if len(r.buf) == 0 {
 		return m
@@ -124,7 +147,7 @@ func (r *ring) medians() sample {
 		for i, s := range r.buf {
 			col[i] = s[c]
 		}
-		sort.Slice(col, func(i, j int) bool { return col[i] < col[j] })
+		slices.Sort(col)
 		m[c] = col[len(col)/2]
 	}
 	return m
@@ -176,6 +199,9 @@ func (e *Engine) Observe(r probe.Request) (Diagnosis, bool) {
 		b.add(toSample(r))
 	}
 	e.mu.Unlock()
+	if !slow && !e.DiagnoseAll {
+		return Diagnosis{Request: r, Baseline: ready}, false
+	}
 	return e.Diagnose(r, med, ready), slow
 }
 
@@ -203,10 +229,11 @@ func (e *Engine) Diagnose(r probe.Request, med sample, ready bool) Diagnosis {
 	if d.Excess < 0 {
 		d.Excess = 0
 	}
+	d.RootPart = d.Cause
 	e.explain(&d)
 
 	for i, c := range Components {
-		p := Part{Component: c, Duration: cur[i], Root: c == d.Cause}
+		p := Part{Component: c, Duration: cur[i], Root: c == d.RootPart}
 		p.Note = e.note(&d, c)
 		d.Parts = append(d.Parts, p)
 	}
@@ -255,12 +282,29 @@ func (e *Engine) explain(d *Diagnosis) {
 		// Blame is ourselves or idle: look at the machine.
 		if u := e.topCPU(r, r.CgroupID); u.CgroupID != 0 && u.CPUPct >= 20 {
 			inf := e.name(u.CgroupID)
-			d.Culprit, d.Kind = inf.Name, "container"
+			d.Culprit, d.Kind, d.CPUPct = inf.Name, "container", u.CPUPct
 			d.Summary = fmt.Sprintf("CPU contention: %q is using %.0f%% of machine CPU", inf.Name, u.CPUPct)
 			return
 		}
-		d.Culprit, d.Kind = d.Service.Name, "self"
-		d.Summary = "CPU queueing inside the service itself (more runnable threads than CPUs)"
+		var self, idle time.Duration
+		for _, b := range r.Blame {
+			switch b.CgroupID {
+			case r.CgroupID:
+				self += b.Wait
+			case 0:
+				idle += b.Wait
+			}
+		}
+		if self >= idle {
+			// The service queues behind its own threads/processes: the
+			// application is saturating the CPUs it is allowed to use.
+			d.Cause = App
+			d.Culprit, d.Kind = d.Service.Name, "self"
+			d.Summary = fmt.Sprintf("the service saturates its own CPUs: its threads queued behind each other for %s (more CPU work than CPUs)", ms(self))
+			return
+		}
+		d.Culprit, d.Kind = "cpu wakeup", "host"
+		d.Summary = "slow wakeups: the CPU was idle but the thread still waited (on VMs usually hypervisor steal/vCPU wakeup latency)"
 	case Network:
 		if r.Retransmits > 0 {
 			peer := r.RetransPeer
