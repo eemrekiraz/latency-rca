@@ -1,0 +1,6 @@
+/bin/
+/dist/
+/lab/data/
+/lab/results/*/*.jsonl
+*.o
+!internal/probe/*.o

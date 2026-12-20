@@ -1,0 +1,27 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Toolchain
+        run: sudo apt-get update && sudo apt-get install -y clang llvm libbpf-dev
+      - name: Generate eBPF objects
+        run: make generate
+      - name: Check generated code is committed
+        run: git diff --exit-code -- internal/probe
+      - name: Vet and test
+        run: make vet test
+      - name: Build
+        run: make build
+      - name: Load into the runner kernel (verifier check)
+        run: |
+          sudo ./bin/latency-rca --port 65000 --duration 3s --quiet --summary-json /tmp/s.json
+          cat /tmp/s.json

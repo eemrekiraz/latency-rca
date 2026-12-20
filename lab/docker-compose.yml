@@ -1,0 +1,30 @@
+# latency-rca test lab: three containers on one machine.
+#   orders    - the service we watch (port 8080), shares CPUs 0-1 and the disk with "noisy"
+#   inventory - downstream of orders; faults: tc netem delay / loss on its eth0
+#   noisy     - idle until a scenario runs stress-ng (CPU) or fio (disk) inside it
+name: latrca-lab
+services:
+  orders:
+    build: .
+    image: latrca-lab:latest
+    container_name: orders
+    command: ["python3", "-u", "orders.py"]
+    environment:
+      INVENTORY: inventory:9000
+      DATA: /data/orders.bin
+      DATA_MB: "512"
+    cpuset: "0,1"
+    volumes: ["./data:/data"]
+    depends_on: [inventory]
+  inventory:
+    image: latrca-lab:latest
+    container_name: inventory
+    command: ["python3", "-u", "inventory.py"]
+    cap_add: [NET_ADMIN]
+    cpuset: "2,3"
+  noisy:
+    image: latrca-lab:latest
+    container_name: noisy
+    command: ["sleep", "infinity"]
+    cpuset: "0,1"
+    volumes: ["./data:/data"]

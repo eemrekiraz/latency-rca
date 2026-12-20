@@ -1,0 +1,38 @@
+.TH LATENCY-RCA 1 "2026" "latency-rca" "User Commands"
+.SH NAME
+latency-rca \- per-request latency root cause with eBPF
+.SH SYNOPSIS
+.B sudo latency-rca
+.B \-\-port
+.I PORT[,PORT...]
+[\fIOPTIONS\fR]
+.SH DESCRIPTION
+Watches every request served on the given TCP ports and splits its time into
+CPU run-queue wait, network, disk I/O, application (on-CPU) time and other
+waits. For requests slower than the threshold it prints a timeline and names
+the root cause: a noisy-neighbour container holding the CPU, TCP
+retransmissions or a slow downstream, disk contention by another container,
+or the application code itself.
+.SH OPTIONS
+.TP
+.B \-\-port
+Server ports to watch (required).
+.TP
+.B \-\-slow
+Report requests slower than this duration (default: auto, 3x baseline median, at least 20ms).
+.TP
+.B \-\-json
+One JSON object per request.
+.TP
+.B \-\-all
+Print every request, not only slow ones.
+.TP
+.B \-\-duration
+Stop after this long.
+.TP
+.B \-\-summary\-json
+Write an end-of-run summary, including the tool's own CPU overhead.
+.SH REQUIREMENTS
+Linux 5.8+ with BTF (/sys/kernel/btf/vmlinux), cgroup v2, root.
+.SH SEE ALSO
+https://github.com/eemrekiraz/latency-rca

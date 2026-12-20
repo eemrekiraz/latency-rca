@@ -1,0 +1,27 @@
+name: latency-rca
+arch: amd64
+platform: linux
+version: ${VERSION}
+section: admin
+priority: optional
+maintainer: Emre Kiraz <noreply@github.com>
+description: |
+  Per-request latency root cause with eBPF.
+  Splits every request on a TCP port into CPU run-queue wait, network,
+  disk I/O and application time, and names the cause of slow ones:
+  a noisy-neighbour container, TCP retransmits, disk contention or the
+  application itself.
+vendor: latency-rca
+homepage: https://github.com/eemrekiraz/latency-rca
+license: Apache-2.0 AND (GPL-2.0-only OR BSD-2-Clause)
+contents:
+  - src: ./bin/latency-rca
+    dst: /usr/bin/latency-rca
+    file_info:
+      mode: 0755
+  - src: ./packaging/latency-rca.1
+    dst: /usr/share/man/man1/latency-rca.1
+  - src: ./README.md
+    dst: /usr/share/doc/latency-rca/README.md
+  - src: ./LICENSE
+    dst: /usr/share/doc/latency-rca/copyright
