@@ -225,13 +225,18 @@ func (e *Engine) explain(d *Diagnosis) {
 	r := d.Request
 	switch d.Cause {
 	case CPUQueue:
+		// The heaviest other cgroup that held the CPU while we waited. It wins
+		// over "ourselves" when it caused at least a quarter of the wait.
 		top, topWait := uint64(0), time.Duration(0)
 		for _, b := range r.Blame {
+			if b.CgroupID == r.CgroupID || b.CgroupID == 0 {
+				continue
+			}
 			if b.Wait > topWait {
 				top, topWait = b.CgroupID, b.Wait
 			}
 		}
-		if topWait > 0 && top != r.CgroupID && top != 0 {
+		if topWait > 0 && topWait*4 >= r.RunQueue {
 			inf := e.name(top)
 			d.Culprit, d.Kind = inf.Name, "container"
 			if inf.Kind != "container" && inf.Kind != "pod" {
@@ -239,8 +244,12 @@ func (e *Engine) explain(d *Diagnosis) {
 			}
 			pct := e.cpuPct(r, top)
 			d.CPUPct = pct
-			d.Summary = fmt.Sprintf("noisy neighbour: %q held the CPU for %s of the %s queue wait (%.0f%% of machine CPU)",
-				inf.Name, ms(topWait), ms(r.RunQueue), pct)
+			what := "noisy neighbour"
+			if inf.Kind == "host" {
+				what = "kernel/host threads (softirq, I/O completion, kworkers)"
+			}
+			d.Summary = fmt.Sprintf("%s: %q held the CPU for %s of the %s queue wait (%.0f%% of machine CPU)",
+				what, inf.Name, ms(topWait), ms(r.RunQueue), pct)
 			return
 		}
 		// Blame is ourselves or idle: look at the machine.

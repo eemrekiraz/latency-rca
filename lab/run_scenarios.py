@@ -11,7 +11,7 @@ For every scenario:
 
 Writes results/<run>/scenarios.jsonl, results/<run>/summary.json and
 results/<run>/RESULTS.md. Needs root, docker and the lab containers
-(`docker compose up -d --build` in this directory).
+(`sudo ./setup.sh` in this directory).
 """
 import argparse
 import collections
@@ -38,7 +38,7 @@ def ip_of(name):
 def clear_faults():
     sh("docker exec inventory tc qdisc del dev eth0 root")
     sh("docker exec noisy pkill -9 stress-ng")
-    sh("docker exec noisy pkill -9 fio")
+    sh("docker exec noisy-io pkill -9 fio")
 
 
 # kind -> list of (label, inject shell command, url suffix, rps)
@@ -61,8 +61,8 @@ def scenarios(reps):
         out.append(dict(kind="delay", label=f"netem delay {d}ms", expect="network", culprit="inventory",
                         inject=f"docker exec inventory tc qdisc add dev eth0 root netem delay {d}ms"))
         qd, jobs, rw = disk[i % len(disk)]
-        out.append(dict(kind="disk", label=f"fio {rw} iodepth={qd} jobs={jobs}", expect="disk", culprit="noisy",
-                        inject=(f"docker exec -d noisy fio --name=hog --directory=/data --filename_format=fio.$jobnum "
+        out.append(dict(kind="disk", label=f"fio {rw} iodepth={qd} jobs={jobs}", expect="disk", culprit="noisy-io",
+                        inject=(f"docker exec -d noisy-io fio --name=hog --directory=/data --filename_format=fio.$jobnum "
                                 f"--size=1G --rw={rw} --bs=4k --direct=1 --ioengine=libaio --iodepth={qd} "
                                 f"--numjobs={jobs} --time_based --runtime=120 --group_reporting")))
         w = app[i % len(app)]

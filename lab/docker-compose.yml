@@ -1,7 +1,11 @@
-# latency-rca test lab: three containers on one machine.
-#   orders    - the service we watch (port 8080), shares CPUs 0-1 and the disk with "noisy"
+# latency-rca test lab: four containers on one machine.
+#   orders    - the service we watch (port 8080), shares CPUs 0-1 with "noisy"
 #   inventory - downstream of orders; faults: tc netem delay / loss on its eth0
-#   noisy     - idle until a scenario runs stress-ng (CPU) or fio (disk) inside it
+#   noisy     - idle until a scenario runs stress-ng in it (CPU neighbour)
+#   noisy-io  - idle until a scenario runs fio in it (disk neighbour). It runs on
+#               other CPUs than orders, so a disk fault is only a disk fault.
+# orders and noisy-io live in lab-disk.slice, which setup.sh gives an IOPS
+# budget, like two services sharing one provisioned cloud volume (e.g. gp3).
 name: latrca-lab
 services:
   orders:
@@ -15,6 +19,7 @@ services:
       DATA_MB: "512"
     cpuset: "0,1"
     volumes: ["./data:/data"]
+    cgroup_parent: lab-disk.slice
     depends_on: [inventory]
   inventory:
     image: latrca-lab:latest
@@ -28,3 +33,10 @@ services:
     command: ["sleep", "infinity"]
     cpuset: "0,1"
     volumes: ["./data:/data"]
+  noisy-io:
+    image: latrca-lab:latest
+    container_name: noisy-io
+    command: ["sleep", "infinity"]
+    cpuset: "2,3"
+    volumes: ["./data:/data"]
+    cgroup_parent: lab-disk.slice
